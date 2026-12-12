@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Tiltkey</title>
+<style>
+:root{--shell:#4b3a8f;--well:#33276a;--key:#efeaff;--ink:#fff;--keyink:#241a52;--accent:#ffcf3f;color-scheme:dark}
+[data-theme=graphite]{--shell:#2b3036;--well:#1c2025;--key:#424a54;--ink:#eef2f6;--keyink:#fff;--accent:#5ad1c4}
+[data-theme=bone]{--shell:#d9dbd3;--well:#c3c6bc;--key:#f7f8f3;--ink:#1d2430;--keyink:#1d2430;--accent:#a8235a;color-scheme:light}
+[data-theme=arcade]{--shell:#0d2b6b;--well:#081b47;--key:#e8323c;--ink:#fff;--keyink:#fff;--accent:#ffe14d}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--shell);color:var(--ink);font:16px ui-rounded,"SF Pro Rounded",system-ui,sans-serif}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-user-select:none;user-select:none}
+header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;gap:8px}
+#pair{min-height:34px;padding:0 14px;font-size:14px}#devs button{margin-bottom:10px}
+#status{font-size:14px}#status::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff6b6b;margin-right:7px}
+#status.on::before{background:#53e58b}
+nav{display:flex;gap:4px;padding:0 8px}
+nav button{flex:1;min-height:40px;font-size:14px;background:var(--well);color:var(--ink);box-shadow:none;border-radius:10px}
+nav button[aria-selected=true]{background:var(--accent);color:#17122b}
+main{flex:1;min-height:0;padding:10px;position:relative}
+#state{position:absolute;inset:0;z-index:2;background:var(--shell);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;overflow:auto}
+#state[hidden],body.settings #state{display:none}#state h1{font-size:22px;margin:14px 0 4px}#state p{max-width:32ch;margin:0 0 18px;line-height:1.45}#stGo{padding:0 28px}
+#art{width:76px;height:76px;flex:none;border-radius:20px;background:var(--key);color:var(--keyink);display:grid;place-items:center;font-size:40px;font-weight:800;transform:rotate(-12deg);box-shadow:0 6px 0 rgba(0,0,0,.35)}
+#art.error{background:#ff6b6b;color:#2a0808}#art.loading{background:none;box-shadow:none;border:7px solid var(--well);border-top-color:var(--accent);border-radius:50%;animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#toast{position:fixed;left:16px;right:16px;bottom:24px;z-index:3;padding:12px;border-radius:12px;background:var(--well);border:2px solid var(--accent);text-align:center}#toast[hidden]{display:none}
+section{display:none;height:100%;flex-direction:column;gap:10px}section.show{display:flex}
+button,select,input,textarea{font:inherit}
+button{border:0;border-radius:14px;background:var(--key);color:var(--keyink);min-height:48px;font-weight:700;box-shadow:0 4px 0 rgba(0,0,0,.35);touch-action:none}
+button.down,button[aria-pressed=true]{transform:translateY(3px);box-shadow:0 1px 0 rgba(0,0,0,.35);filter:brightness(1.15);outline:3px solid var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.pad{flex:1;min-height:90px;background:var(--well);border-radius:22px;touch-action:none;display:grid;place-items:center;text-align:center;padding:16px;opacity:.95}
+#air{min-height:96px;background:var(--accent);color:#17122b;font-size:20px}
+.mouse{display:flex;gap:10px;flex:1;min-height:0}#scroll{flex:0 0 56px;padding:0;writing-mode:vertical-rl}
+textarea{width:100%;height:80px;border-radius:14px;border:0;padding:12px;background:var(--well);color:var(--ink);-webkit-user-select:text;user-select:text;resize:none}
+textarea::placeholder{color:var(--ink);opacity:.7}
+.scrolls{overflow-y:auto;min-height:0;padding-bottom:12px;touch-action:pan-y}
+.scrolls button{touch-action:manipulation}
+#game{display:grid;height:100%;gap:8px;grid-template-columns:1fr 1fr;grid-template-rows:auto auto 1fr 1fr;grid-template-areas:"sl sr" "mid mid" "ls face" "dpad rs";align-items:center;justify-items:center}
+#sl,#sr{width:100%}#sl{grid-area:sl}#sr{grid-area:sr}#mid{grid-area:mid;width:70%}
+.stick{width:calc(var(--size,1)*min(40vw,22vh));aspect-ratio:1;border-radius:50%;background:var(--well);position:relative;touch-action:none}
+.stick i{position:absolute;left:28%;top:28%;width:44%;height:44%;border-radius:50%;background:var(--key);box-shadow:0 5px 0 rgba(0,0,0,.35);pointer-events:none}
+#ls{grid-area:ls}#rs{grid-area:rs}#face{grid-area:face}#dpad{grid-area:dpad}
+.cross{display:grid;grid-template-columns:repeat(3,calc(var(--size,1)*min(13vw,7vh)));grid-auto-rows:calc(var(--size,1)*min(13vw,7vh))}
+.cross button{min-height:0;padding:0}
+.cross :nth-child(1){grid-area:1/2}.cross :nth-child(2){grid-area:2/1}.cross :nth-child(3){grid-area:2/3}.cross :nth-child(4){grid-area:3/2}
+#face button{border-radius:50%}
+@media (orientation:landscape){header{padding:3px 12px}nav button{min-height:30px}main{padding:6px}
+#game{grid-template-columns:1fr 1fr 1fr 1fr;grid-template-rows:auto 1fr 1fr;grid-template-areas:"sl mid mid sr" "ls dpad rs face" "ls dpad rs face"}
+#mid{width:100%}.stick{width:calc(var(--size,1)*min(21vw,44vh))}.cross{grid-template-columns:repeat(3,calc(var(--size,1)*min(7vw,14vh)));grid-auto-rows:calc(var(--size,1)*min(7vw,14vh))}}
+body.lefty #game{direction:rtl}body.lefty .cross,body.lefty #sl,body.lefty #sr,body.lefty #mid{direction:ltr}body.lefty .mouse{flex-direction:row-reverse}
+label{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0}
+label select,label input[type=text]{width:50%;padding:8px;border-radius:8px;border:0;background:var(--key);color:var(--keyink)}
+label input[type=range]{width:50%;accent-color:var(--accent)}
+input[type=checkbox]{width:24px;height:24px;accent-color:var(--accent)}
+h2{font-size:18px;margin:18px 0 4px}
+dialog{border:0;border-radius:18px;background:var(--well);color:var(--ink);width:min(340px,90vw)}
+dialog input{width:100%;padding:12px;font-size:24px;text-align:center;border-radius:10px;border:0;margin:10px 0}
+dialog button{width:100%}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}#art.loading{animation:none}}
+</style>
+</head>
+<body>
+<header><span id="status" role="status">Not connected</span><span id="ping"></span><button id="pair" hidden>Connect</button></header>
+<nav role="tablist">
+<button role="tab" data-tab="mouseTab" aria-selected="true">Mouse</button>
+<button role="tab" data-tab="keysTab">Keys</button>
+<button role="tab" data-tab="gameTab">Gamepad</button>
+<button role="tab" data-tab="remoteTab">Remote</button>
+<button role="tab" data-tab="setTab">Settings</button>
+</nav>
+<main>
+<div id="state" role="alert" hidden><div id="art"></div><h1 id="stTitle"></h1><p id="stText"></p><button id="stGo"></button></div>
+<section id="mouseTab" class="show">
+  <button id="air">Hold to aim</button>
+  <div class="mouse"><div class="pad" id="track">Trackpad<br>Tap to click, two fingers to scroll</div><div class="pad" id="scroll">Scroll</div></div>
+  <div class="row"><button data-m="left">Left click</button><button data-m="middle">Middle</button><button data-m="right">Right click</button></div>
+</section>
+<section id="keysTab" class="scrolls">
+  <textarea id="type" placeholder="Tap here and type" autocapitalize="off" aria-label="Type on the computer"></textarea>
+  <div class="grid">
+    <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="backspace">Bksp</button><button data-k="enter">Enter</button>
+    <button data-lock="ctrl">Ctrl</button><button data-lock="alt">Alt</button><button data-lock="shift">Shift</button><button data-lock="cmd">Win/⌘</button>
+    <button data-k="home">Home</button><button data-k="up">▲</button><button data-k="end">End</button><button data-k="delete">Del</button>
+    <button data-k="left">◀</button><button data-k="down">▼</button><button data-k="right">▶</button><button data-k="space">Space</button>
+    <button data-combo="ctrl+c">Copy</button><button data-combo="ctrl+v">Paste</button><button data-combo="ctrl+z">Undo</button><button data-combo="alt+tab">Switch app</button>
+  </div>
+  <div class="grid" id="fkeys"></div>
+</section>
+<section id="gameTab">
+  <div id="game">
+    <div class="row" id="sl"><button data-trig="LT">LT</button><button data-g="LB">LB</button></div>
+    <div class="row" id="sr"><button data-g="RB">RB</button><button data-trig="RT">RT</button></div>
+    <div class="row" id="mid"><button data-g="BACK">Select</button><button data-g="START">Start</button></div>
+    <div class="stick" id="ls" data-s="l" aria-label="Left stick"><i></i></div>
+    <div class="cross" id="face"><button data-g="Y">Y</button><button data-g="X">X</button><button data-g="B">B</button><button data-g="A">A</button></div>
+    <div class="cross" id="dpad"><button data-g="UP">▲</button><button data-g="LEFT">◀</button><button data-g="RIGHT">▶</button><button data-g="DOWN">▼</button></div>
+    <div class="stick" id="rs" data-s="r" aria-label="Right stick"><i></i></div>
+  </div>
+</section>
+<section id="remoteTab" class="scrolls">
+  <h2>Media</h2>
+  <div class="grid"><button data-k="prev">Previous</button><button data-k="play">Play</button><button data-k="next">Next</button><button data-k="mute">Mute</button></div>
+  <div class="row"><button data-k="voldown">Volume down</button><button data-k="volup">Volume up</button></div>
+  <h2>Slideshow</h2>
+  <div class="row"><button data-k="f5">Start</button><button data-k="b">Black screen</button><button data-k="esc">End</button></div>
+  <div class="row"><button data-k="left" style="min-height:130px">Back</button><button data-k="right" style="min-height:130px">Next slide</button></div>
+</section>
+<section id="setTab" class="scrolls"><div id="settings"></div></section>
+</main>
+<dialog id="devBox"><p>Choose a paired device, or pair a new one.</p><div id="devs"></div><button id="discover">Pair a new device</button><p><button id="closeDev">Close</button></p></dialog>
+<div id="toast" role="status" hidden></div>
+<dialog id="pinBox"><p id="why">Enter the PIN shown on your computer.</p><input id="pin" inputmode="numeric" aria-label="PIN"><button id="go">Connect</button></dialog>
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const DEF={theme:'grape',accent:'',sound:'click',volume:40,vibrate:true,speed:14,invert:false,scroll:1,size:1,lefty:false,asKeys:false,
+map:{A:'space',B:'shift',X:'e',Y:'r',LB:'q',RB:'f',LT:'ctrl',RT:'enter',START:'esc',BACK:'tab',UP:'up',DOWN:'down',LEFT:'left',RIGHT:'right',LS_UP:'w',LS_DOWN:'s',LS_LEFT:'a',LS_RIGHT:'d'}};
+let S=structuredClone(DEF);
+try{const s=JSON.parse(localStorage.getItem('tiltkey'));if(s)S={...S,...s,map:{...S.map,...s.map}}}catch(e){}
+function save(){try{localStorage.setItem('tiltkey',JSON.stringify(S))}catch(e){}}
+
+const native=window.TiltkeyNative;
+let ws, ready=false, pin=location.hash.slice(1), retry;
+function send(o){if(native){native.send(JSON.stringify(o));return}if(ready&&ws.readyState===1)ws.send(JSON.stringify(o))}
+function connect(){
+  clearTimeout(retry);
+  if(native){$('#pair').hidden=false;native.ready();return}
+  if(!location.host){state('preview');return}
+  if(!pin){$('#pinBox').open||$('#pinBox').showModal();return}
+  ws=new WebSocket('wss://'+location.host+'/ws');
+  if($('#status').textContent!==STATES.lost[1])state('web');
+  let denied=false;
+  ws.onopen=()=>ws.send(JSON.stringify({pin}));
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.t==='ready'){ready=true;state('connected',m.name+(m.gamepad?'':' (gamepad sends keys)'));$('#pinBox').close();sendMap()}
+    if(m.t==='denied'){denied=true;pin='';$('#why').textContent=m.why;$('#pinBox').open||$('#pinBox').showModal()}
+    if(m.t==='pong')$('#ping').textContent=Math.round(performance.now()-m.at)+' ms'};
+  ws.onclose=()=>{ready=false;reset();state(denied?'preview':'lost');$('#ping').textContent='';if(!denied)retry=setTimeout(connect,1500)};
+}
+setInterval(()=>{if(!native)send({t:'ping',at:performance.now()})},2000);
+const sendMap=()=>send({t:'map',map:S.map,asKeys:S.asKeys});
+const STATES={
+  starting:['loading','Starting up','Getting Bluetooth ready.'],
+  ready:['idle','No device connected','Choose a paired device, or pair a new one.','Choose device','devices'],
+  pairing:['loading','Waiting to be paired','On the other device, open Bluetooth settings and pick this phone. Then come back and choose it.','Choose device','devices'],
+  connecting:['loading','Connecting','This can take a few seconds.'],
+  off:['error','Bluetooth is off','Turn it on to use your phone as a controller.','Turn on Bluetooth','enable'],
+  permission:['error','Permission needed','Allow Nearby devices so Tiltkey can connect.','Allow access','permission'],
+  unsupported:['error','This phone is not supported','It cannot act as a Bluetooth controller. You can still control a computer with the Tiltkey server over Wi-Fi or USB.'],
+  failed:['error','Could not connect','Check the other device is on and nearby. If it still fails, remove the pairing on both and pair again.','Try again','devices'],
+  stalled:['error','Bluetooth did not respond','Turn Bluetooth off and on, then try again.','Try again','retry'],
+  web:['loading','Connecting','Looking for your computer.'],
+  lost:['error','Computer not reachable','Check the server is running and both are on the same network. Retrying.','Retry now','web'],
+  preview:['idle','Preview only','Start the server on your computer to connect.']};
+let action='';
+function state(code,detail){
+  const on=code==='connected';
+  $('#status').className=on?'on':'';
+  $('#state').hidden=on;
+  if(on){$('#status').textContent='Connected to '+detail;$('#devBox').close();return}
+  const [kind,title,text,label,act]=STATES[code]||STATES.stalled;
+  $('#status').textContent=title;$('#art').className=kind;$('#art').textContent=kind==='error'?'!':kind==='idle'?'T':'';
+  $('#stTitle').textContent=title;$('#stText').textContent=text;
+  $('#stGo').hidden=!label;$('#stGo').textContent=label||'';action=act;
+}
+let toastTimer;
+function toast(text){const t=$('#toast');t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,3500)}
+window.tiltkeyState=(code,detail)=>{state(code,detail);if(code==='connected')sendMap();else reset()};
+function showDevices(){const box=$('#devs');box.textContent='';
+  const list=JSON.parse(native.devices());
+  if(!list.length)box.textContent='No paired devices yet. Pair a new one to begin.';
+  list.forEach(d=>{const b=document.createElement('button');b.type='button';b.textContent=d.name;b.style.width='100%';b.onclick=()=>{$('#devBox').close();native.connect(d.address)};box.append(b)});
+  if(!$('#devBox').open)$('#devBox').showModal()}
+$('#pair').onclick=showDevices;
+$('#stGo').onclick=()=>{if(action==='devices')showDevices();else if(action==='web')connect();else native.action(action)};
+$('#discover').onclick=()=>{$('#devBox').close();native.action('discover')};
+$('#closeDev').onclick=()=>$('#devBox').close();
+$('#go').onclick=()=>{pin=$('#pin').value.trim();$('#pinBox').close();connect()};
+
+let audio;
+function feedback(){
+  if(S.vibrate&&navigator.vibrate)navigator.vibrate(12);
+  if(S.sound==='off'||!+S.volume)return;
+  audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume();
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
+  const [type,from,to,len]={click:['square',1800,900,.025],pop:['sine',500,140,.09],arcade:['square',440,1320,.08],soft:['triangle',320,300,.06]}[S.sound]||['square',1800,900,.025];
+  o.type=type;o.frequency.setValueAtTime(from,t);o.frequency.exponentialRampToValueAtTime(to,t+len);
+  g.gain.setValueAtTime(S.volume/400,t);g.gain.exponentialRampToValueAtTime(.0001,t+len);
+  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+len);
+}
+
+/* press and hold, with multi-touch */
+const holding=new Map();
+function msg(el,d){const x=el.dataset;
+  if(x.k)return{t:'key',k:x.k,d};if(x.m)return{t:'mouse',b:x.m,d};
+  if(x.g)return{t:'pad',b:x.g,d};if(x.trig)return{t:'trigger',s:x.trig,d}}
+function reset(){holding.clear();aiming=false;$$('.down').forEach(e=>e.classList.remove('down'));$$('[data-lock]').forEach(e=>e.setAttribute('aria-pressed',false));$$('.stick i').forEach(i=>i.style.transform='')}
+document.addEventListener('pointerdown',e=>{
+  const b=e.target.closest('button');if(!b||b.closest('nav,dialog,header,#state'))return;
+  feedback();
+  if(b.dataset.lock){const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);send({t:'key',k:b.dataset.lock,d:on});return}
+  if(b.dataset.combo){const k=b.dataset.combo.split('+');k.forEach(k=>send({t:'key',k,d:true}));k.reverse().forEach(k=>send({t:'key',k,d:false}));return}
+  const m=msg(b,true);if(!m)return;
+  b.setPointerCapture(e.pointerId);b.classList.add('down');holding.set(e.pointerId,b);send(m);
+});
+function lift(e){const b=holding.get(e.pointerId);if(!b)return;holding.delete(e.pointerId);b.classList.remove('down');send(msg(b,false))}
+['pointerup','pointercancel','lostpointercapture'].forEach(n=>document.addEventListener(n,lift));
+document.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('visibilitychange',()=>{if(document.hidden){send({t:'release'});reset()}});
+
+$$('nav button').forEach(b=>b.onclick=()=>{document.body.classList.toggle('settings',b.dataset.tab==='setTab');send({t:'release'});reset();feedback();
+  $$('nav button').forEach(x=>x.setAttribute('aria-selected',x===b));
+  $$('section').forEach(s=>s.classList.toggle('show',s.id===b.dataset.tab))});
+$('#fkeys').innerHTML=Array.from({length:12},(_,i)=>`<button data-k="f${i+1}">F${i+1}</button>`).join('');
+
+/* trackpad and scroll strip */
+function surface(el,scrollOnly){
+  const pts=new Map();let moved=0,start=0,most=0;
+  el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);if(!pts.size){moved=0;most=0;start=Date.now()}pts.set(e.pointerId,[e.clientX,e.clientY]);most=Math.max(most,pts.size)};
+  el.onpointermove=e=>{const p=pts.get(e.pointerId);if(!p)return;const dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+    if(scrollOnly||pts.size>1)send({t:'scroll',y:-dy*S.scroll/18/pts.size,x:dx*S.scroll/30/pts.size});
+    else send({t:'move',x:dx*S.speed/9,y:dy*S.speed/9})};
+  el.onpointerup=el.onpointercancel=e=>{pts.delete(e.pointerId);
+    if(!pts.size&&!scrollOnly&&e.type==='pointerup'&&moved<8&&Date.now()-start<300){const b=most>1?'right':'left';send({t:'mouse',b,d:true});send({t:'mouse',b,d:false});feedback()}};
+}
+surface($('#track'));surface($('#scroll'),true);
+
+/* air mouse */
+let aiming=false,last,listening=false,sensed=false;
+function orient(e){
+  if(e.alpha==null)return;
+  sensed=true;
+  const now=[e.alpha,e.beta];
+  if(aiming&&last){
+    const d=(a,b)=>((a-b+540)%360)-180;
+    const yaw=d(now[0],last[0]),pitch=d(now[1],last[1]);
+    if(Math.abs(yaw)<20&&Math.abs(pitch)<20)send({t:'move',x:-yaw*S.speed,y:(S.invert?1:-1)*pitch*S.speed});
+  }
+  last=now;
+}
+const air=$('#air');
+air.onpointerdown=e=>{if(listening)setTimeout(()=>{if(!sensed)toast('No motion sensor found. Use the trackpad.')},1500);air.setPointerCapture(e.pointerId);aiming=true;last=null;air.classList.add('down')};
+air.onpointerup=air.onpointercancel=()=>{aiming=false;air.classList.remove('down')};
+air.onclick=async()=>{
+  if(listening)return;
+  const D=window.DeviceOrientationEvent;
+  if(!D){air.textContent='No motion sensor. Use the trackpad.';return}
+  if(D.requestPermission&&await D.requestPermission().catch(()=>'no')!=='granted'){air.textContent='Allow motion access, then tap again';return}
+  addEventListener('deviceorientation',orient);listening=true;air.textContent='Hold to aim';
+};
+if(window.DeviceOrientationEvent?.requestPermission)air.textContent='Tap to turn on motion';
+else if(window.DeviceOrientationEvent){addEventListener('deviceorientation',orient);listening=true}
+
+/* joysticks */
+$$('.stick').forEach(el=>{let id=null,prev='';const knob=el.firstElementChild;
+  function at(e){const r=el.getBoundingClientRect(),R=r.width/2;let x=(e.clientX-r.left-R)/R,y=(e.clientY-r.top-R)/R;const n=Math.hypot(x,y);if(n>1){x/=n;y/=n}put(x,y)}
+  function put(x,y){knob.style.transform=`translate(${x*R()}px,${y*R()}px)`;const v=[+x.toFixed(2),+(-y).toFixed(2)];if(String(v)!==prev){prev=String(v);send({t:'stick',s:el.dataset.s,x:v[0],y:v[1]})}}
+  const R=()=>el.clientWidth*.3;
+  el.onpointerdown=e=>{if(id!==null)return;id=e.pointerId;el.setPointerCapture(id);prev='';feedback();at(e)};
+  el.onpointermove=e=>{if(e.pointerId===id)at(e)};
+  el.onpointerup=el.onpointercancel=el.onlostpointercapture=e=>{if(e.pointerId===id){id=null;put(0,0)}};
+});
+
+/* typing: send only what changed, so autocorrect works */
+let typed='';
+$('#type').oninput=e=>{const v=e.target.value,a=[...typed],b=[...v];let i=0;while(i<a.length&&a[i]===b[i])i++;
+  for(let n=i;n<a.length;n++){send({t:'key',k:'backspace',d:true});send({t:'key',k:'backspace',d:false})}
+  b.slice(i).join('').split(/(\n)/).forEach(s=>{if(s==='\n'){send({t:'key',k:'enter',d:true});send({t:'key',k:'enter',d:false})}else if(s)send({t:'text',s})});
+  typed=v;feedback()};
+
+/* settings */
+function apply(){
+  const r=document.documentElement;r.dataset.theme=S.theme;
+  S.accent?r.style.setProperty('--accent',S.accent):r.style.removeProperty('--accent');
+  r.style.setProperty('--size',S.size);document.body.classList.toggle('lefty',S.lefty);
+}
+function build(){
+  const sel=(k,l,o)=>`<label>${l}<select data-set="${k}">${o.map(([v,n])=>`<option value="${v}" ${S[k]===v?'selected':''}>${n}</option>`).join('')}</select></label>`;
+  const range=(k,l,a,b,s)=>`<label>${l}<input type="range" data-set="${k}" min="${a}" max="${b}" step="${s}" value="${S[k]}"></label>`;
+  const check=(k,l)=>`<label>${l}<input type="checkbox" data-set="${k}" ${S[k]?'checked':''}></label>`;
+  $('#settings').innerHTML='<h2>Look</h2>'+sel('theme','Theme',[['grape','Grape'],['graphite','Graphite'],['bone','Bone'],['arcade','Arcade']])
+   +`<label>Highlight color<input type="color" data-set="accent" value="${S.accent||'#ffcf3f'}"></label>`
+   +range('size','Stick and button size',.7,1.15,.05)+check('lefty','Left-handed layout')
+   +'<h2>Sound and touch</h2>'+sel('sound','Press sound',[['click','Click'],['pop','Pop'],['arcade','Arcade'],['soft','Soft'],['off','Off']])
+   +range('volume','Volume',0,100,5)+check('vibrate','Vibration (not on iPhone)')
+   +'<h2>Pointer</h2>'+range('speed','Speed',4,40,1)+range('scroll','Scroll speed',.3,3,.1)+check('invert','Invert up and down aiming')
+   +'<h2>Gamepad key mapping</h2>'+check('asKeys','Gamepad presses keyboard keys')+'<p>Used when that is on, or the computer has no virtual controller. Type a letter or a name like space, shift or enter.</p>'
+   +Object.keys(S.map).map(k=>`<label>${k.replace('LS_','Left stick ').toLowerCase()}<input type="text" data-map="${k}" autocapitalize="off" value="${S.map[k].replace(/[&<>"]/g,'')}"></label>`).join('')
+   +'<p><button id="resetAll">Restore default settings</button></p>';
+  $('#resetAll').onclick=()=>{S=structuredClone(DEF);save();build();apply();sendMap()};
+}
+$('#settings').addEventListener('change',e=>{const el=e.target,k=el.dataset.set;
+  if(k){S[k]=el.type==='checkbox'?el.checked:el.type==='range'?+el.value:el.value;apply();feedback();if(k==='asKeys')sendMap()}
+  if(el.dataset.map){S.map[el.dataset.map]=el.value.trim().toLowerCase();sendMap()}
+  save()});
+build();apply();connect();
+</script>
+</body>
+</html>
