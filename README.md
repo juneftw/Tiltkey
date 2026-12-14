@@ -4,14 +4,6 @@
 
 An air mouse, keyboard, gamepad and remote for your phone.
 
-## Build the Android app
-
-With Android Studio: open this folder, let it sync, then press Run with your phone plugged in.
-
-Without it: put these files (including the hidden `.github` folder) at the top of a
-GitHub repository. Open Actions, wait for "Build Tiltkey", and download
-`Tiltkey-apk`. Unzip it on your phone and install the APK.
-
 ## Connect by Bluetooth (nothing to install on the other device)
 
 Needs Android 9 or newer. A few phone makers disable the feature this uses.
