@@ -1,36 +1,96 @@
 name: Build Tiltkey
-on: [push, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: write
 jobs:
-  apk:
+  source:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack the zip
+      - name: Unpack an uploaded zip
         run: |
-          if ls *.zip >/dev/null 2>&1; then
-            for z in *.zip; do unzip -oq "$z"; rm "$z"; done
-            rm -rf tiltkey/.github
-            cp -r tiltkey/. .
-            rm -rf tiltkey
-            git config user.name github-actions
-            git config user.email github-actions@github.com
-            git add -A
-            git commit -m "Add Tiltkey source"
-            git push
+          ls *.zip >/dev/null 2>&1 || exit 0
+          for z in *.zip; do unzip -oq "$z"; rm "$z"; done
+          rm -rf tiltkey/.github
+          rm -rf app computer relay branding render.yaml   # so removed files do not linger
+          cp -r tiltkey/. .
+          rm -rf tiltkey
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -A
+          git commit -m "Update Tiltkey source"
+          git push
+  build:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RELAY_URL: ${{ vars.RELAY_URL }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the desktop app
+        run: |
+          if [ -n "$RELAY_URL" ]; then
+            printf "const RELAY = '%s';\n" "$RELAY_URL" > app/src/main/assets/config.js
           fi
+          pip install -r computer/requirements.txt pyinstaller
+          python -m unittest discover computer
+          flags="--onefile"
+          if [ "$RUNNER_OS" = "macOS" ]; then flags="--windowed"; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            flags="--onefile --windowed"
+            # Lets the app act as an Xbox controller when the ViGEmBus driver is installed.
+            if python ci/vendor_vgamepad.py; then
+              export PYTHONPATH=vendor
+              flags="$flags --collect-all vgamepad"
+            fi
+          fi
+          pyinstaller $flags --name Tiltkey --add-data "app/src/main/assets/config.js:." --collect-all pynput computer/server.py
+          mkdir out
+          if [ "$RUNNER_OS" = "Windows" ]; then cp dist/Tiltkey.exe out/Tiltkey-windows.exe; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then (cd dist && zip -qry ../out/Tiltkey-macos.zip Tiltkey.app); fi
+          if [ "$RUNNER_OS" = "Linux" ]; then tar -czf out/Tiltkey-linux.tar.gz -C dist Tiltkey; fi
       - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'Linux'
         with:
           gradle-version: "8.9"
-      - run: gradle testDebugUnitTest assembleDebug
-      - name: Publish the APK
+      - name: Build the Android app
+        if: runner.os == 'Linux'
+        run: |
+          gradle testMobileDebugUnitTest assembleMobileDebug assembleTvDebug
+          cp app/build/outputs/apk/mobile/debug/app-mobile-debug.apk out/Tiltkey-android.apk
+          cp app/build/outputs/apk/tv/debug/app-tv-debug.apk out/Tiltkey-tv.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}
+          path: out/*
+  release:
+    needs: build
+    # Nothing is published until the pairing server address has been set.
+    if: github.event_name != 'pull_request' && vars.RELAY_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/debug/app-debug.apk Tiltkey.apk
-          gh release create "build-${{ github.run_number }}" Tiltkey.apk --prerelease --title "Test build ${{ github.run_number }}" --notes "Debug build"
+        run: gh release create "build-${{ github.run_number }}" files/* --repo "$GITHUB_REPOSITORY" --latest --title "Tiltkey build ${{ github.run_number }}" --notes "Debug build"
