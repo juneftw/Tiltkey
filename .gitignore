@@ -8,3 +8,5 @@ local.properties
 __pycache__/
 # holds the private key
 computer/data/
+vendor/
+.wrangler/

@@ -1,0 +1,26 @@
+# Deploys the pairing server and web app to Cloudflare Workers.
+name = "tiltkey"
+main = "relay/worker.js"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "app/src/main/assets"
+binding = "ASSETS"
+html_handling = "none"
+run_worker_first = ["/", "/config.js", "/ws"]
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+[[ratelimits]]
+name = "JOINS"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60

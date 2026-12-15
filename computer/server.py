@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""Tiltkey: use a phone as an air mouse, keyboard and gamepad for this computer."""
-import argparse, asyncio, base64, datetime, hashlib, ipaddress, json, math, os
-import secrets, socket, ssl, struct, sys, time
+"""Tiltkey for computers: shows a pairing code and lets a paired phone control this computer."""
+import argparse, asyncio, json, math, os, re, socket, sys
 from pathlib import Path
 
+import winkeys
+
 HERE = Path(__file__).resolve().parent
-DATA = HERE / "data"
+# A packaged app unpacks config.js to a temporary folder (sys._MEIPASS).
+ASSETS = Path(getattr(sys, "_MEIPASS", HERE.parent / "app/src/main/assets"))
+# Windows virtual key codes, so letters and symbols combine with Shift and Ctrl like real keys.
+WIN_VK = {";": 0xBA, "=": 0xBB, ",": 0xBC, "-": 0xBD, ".": 0xBE, "/": 0xBF, "`": 0xC0,
+          "[": 0xDB, "\\": 0xDC, "]": 0xDD, "'": 0xDE}
 PAD_BUTTONS = {
     "A": "A", "B": "B", "X": "X", "Y": "Y", "LB": "LEFT_SHOULDER", "RB": "RIGHT_SHOULDER",
     "START": "START", "BACK": "BACK", "UP": "DPAD_UP", "DOWN": "DPAD_DOWN",
-    "LEFT": "DPAD_LEFT", "RIGHT": "DPAD_RIGHT",
+    "LEFT": "DPAD_LEFT", "RIGHT": "DPAD_RIGHT", "L3": "LEFT_THUMB", "R3": "RIGHT_THUMB",
+    "HOME": "GUIDE",
 }
 DEFAULT_MAP = {
     "A": "space", "B": "shift", "X": "e", "Y": "r", "LB": "q", "RB": "f", "LT": "ctrl",
     "RT": "enter", "START": "esc", "BACK": "tab", "UP": "up", "DOWN": "down",
     "LEFT": "left", "RIGHT": "right", "LS_UP": "w", "LS_DOWN": "s", "LS_LEFT": "a",
-    "LS_RIGHT": "d",
+    "LS_RIGHT": "d", "HOME": "win", "L3": "c", "R3": "v",
 }
 
 
@@ -51,11 +57,17 @@ class Computer:
 
     def _key(self, name):
         if len(name) == 1:
+            if sys.platform == "win32":
+                from pynput.keyboard import KeyCode
+                vk = WIN_VK.get(name) or (ord(name.upper()) if name.isascii() and name.isalnum() else None)
+                if vk:
+                    return KeyCode.from_vk(vk)
             return name
         alias = {"win": "cmd", "del": "delete", "pgup": "page_up", "pgdn": "page_down",
                  "volup": "media_volume_up", "voldown": "media_volume_down",
                  "mute": "media_volume_mute", "play": "media_play_pause",
-                 "next": "media_next", "prev": "media_previous"}
+                 "next": "media_next", "prev": "media_previous",
+                 "caps": "caps_lock", "prtsc": "print_screen"}
         return getattr(self.Key, alias.get(name, name), None)
 
     def hold(self, kind, name, down):
@@ -70,6 +82,8 @@ class Computer:
             return
         if self.dry:
             print(kind, name, "down" if down else "up", flush=True)
+            return
+        if kind == "key" and sys.platform == "win32" and winkeys.press(name, down):
             return
         if kind == "key":
             target, device = self._key(name), self.kb
@@ -99,6 +113,28 @@ class Computer:
             print("scroll", ix, iy, flush=True)
         elif ix or iy:
             self.mouse.scroll(ix, iy)
+
+    def recenter(self):
+        """Put the cursor in the middle of the main screen."""
+        if self.dry:
+            print("recenter", flush=True)
+            return
+        try:
+            if sys.platform == "win32":
+                import ctypes
+                user = ctypes.windll.user32
+                width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+            elif sys.platform == "darwin":
+                from Quartz import CGDisplayBounds, CGMainDisplayID
+                size = CGDisplayBounds(CGMainDisplayID()).size
+                width, height = size.width, size.height
+            else:
+                from Xlib.display import Display
+                screen = Display().screen()
+                width, height = screen.width_in_pixels, screen.height_in_pixels
+            self.mouse.position = (int(width / 2), int(height / 2))
+        except Exception as e:
+            print("Could not recenter:", e, flush=True)
 
     def text(self, value):
         if self.dry:
@@ -190,6 +226,8 @@ class Player:
                     self.mapped("LS_" + name, on)
             else:
                 self.look = (x, y)
+        elif t == "recenter":
+            self.pc.recenter()
         elif t == "release":
             self.release()
 
@@ -205,93 +243,17 @@ class Player:
             self.pad.update()
 
 
-async def read_frame(reader):
-    b1, b2 = await reader.readexactly(2)
-    size = b2 & 127
-    if size == 126:
-        size = struct.unpack("!H", await reader.readexactly(2))[0]
-    elif size == 127:
-        size = struct.unpack("!Q", await reader.readexactly(8))[0]
-    if size > 65536 or not b2 & 128 or not b1 & 128:
-        raise ConnectionError("unsupported frame")
-    mask = await reader.readexactly(4)
-    data = await reader.readexactly(size)
-    return b1 & 15, bytes(c ^ mask[i % 4] for i, c in enumerate(data))
-
-
-def frame(data, opcode=1):
-    head = bytes([128 | opcode])
-    if len(data) < 126:
-        head += bytes([len(data)])
-    else:
-        head += bytes([126]) + struct.pack("!H", len(data))
-    return head + data
-
-
 class Server:
-    def __init__(self, pc, pin):
-        self.pc, self.pin = pc, pin
-        self.fails = {}
+    """Runs one paired phone's messages. The connection itself is in internet.py."""
 
-    async def client(self, reader, writer):
-        try:
-            head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 15)).decode("latin1")
-            lines = head.split("\r\n")
-            path = lines[0].split(" ")[1].split("?")[0]
-            headers = {k.strip().lower(): v.strip() for k, _, v in
-                       (line.partition(":") for line in lines[1:] if line)}
-            if headers.get("upgrade", "").lower() == "websocket":
-                await self.socket(reader, writer, headers)
-            elif path == "/":
-                self.reply(writer, "200 OK", "text/html; charset=utf-8",
-                           (HERE.parent / "app/src/main/assets/controller.html").read_bytes())
-            elif path == "/cert.crt":
-                self.reply(writer, "200 OK", "application/x-x509-ca-cert",
-                           (DATA / "cert.pem").read_bytes())
-            else:
-                self.reply(writer, "404 Not Found", "text/plain", b"Not found")
-            await writer.drain()
-        except (ConnectionError, OSError, asyncio.IncompleteReadError, asyncio.TimeoutError,
-                asyncio.LimitOverrunError, IndexError, ValueError):
-            pass
-        finally:
-            writer.close()
+    def __init__(self, pc):
+        self.pc = pc
+        self.connected = 0
 
-    def reply(self, writer, status, kind, body):
-        writer.write((f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {len(body)}\r\n"
-                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n").encode() + body)
-
-    async def socket(self, reader, writer, headers):
-        # Refuse pages from other sites trying to reach this server.
-        origin = headers.get("origin", "")
-        if origin.split("://")[-1] != headers.get("host"):
-            return self.reply(writer, "403 Forbidden", "text/plain", b"Wrong origin")
-        accept = base64.b64encode(hashlib.sha1(
-            (headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
-        ).digest()).decode()
-        writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
-                      f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").encode())
-        ip = writer.get_extra_info("peername")[0]
-
-        def send(obj):
-            writer.write(frame(json.dumps(obj).encode()))
-
-        op, data = await asyncio.wait_for(read_frame(reader), 60)
-        hello = json.loads(data)
-        count, since = self.fails.get(ip, (0, 0))
-        if time.time() - since > 60:
-            count = 0
-        if count >= 5:
-            send({"t": "denied", "why": "Too many wrong PINs. Wait a minute."})
-            return
-        if not secrets.compare_digest(str(hello.get("pin", "")).encode(), self.pin.encode()):
-            self.fails[ip] = (count + 1, time.time())
-            send({"t": "denied", "why": "Wrong PIN. Check the computer's screen."})
-            return
-
+    async def session(self, receive, send):
         player = Player(self.pc)
-        send({"t": "ready", "name": socket.gethostname(), "gamepad": bool(self.pc.vg)})
-        print(f"Connected: {ip}", flush=True)
+        self.connected += 1
+        print("Connected", flush=True)
 
         async def look():
             while True:
@@ -304,13 +266,10 @@ class Server:
         try:
             while True:
                 # The phone pings every 2s. Silence means the link is gone.
-                op, data = await asyncio.wait_for(read_frame(reader), 8)
-                if op == 8:
+                message = await asyncio.wait_for(receive(), 8)
+                if message is None:
                     break
-                if op != 1:
-                    continue
                 try:
-                    message = json.loads(data)
                     if message.get("t") == "ping":
                         send({"t": "pong", "at": message.get("at")})
                     else:
@@ -320,92 +279,107 @@ class Server:
         finally:
             task.cancel()
             player.release()
-            print(f"Disconnected: {ip}", flush=True)
+            self.connected -= 1
+            print("Disconnected", flush=True)
 
 
-def addresses():
-    found = []
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("10.255.255.255", 1))
-            found.append(s.getsockname()[0])
-    except OSError:
-        pass
-    try:
-        found += [a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
-    except OSError:
-        pass
-    return [a for a in dict.fromkeys(found) if not a.startswith("127.")]
-
-
-def certificate(ips):
-    """Phones only share motion sensors with HTTPS pages, so make a certificate."""
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
-    DATA.mkdir(exist_ok=True)
-    cert_file, key_file, ip_file = DATA / "cert.pem", DATA / "key.pem", DATA / "ips.txt"
-    wanted = ",".join(sorted(ips))
-    if (cert_file.exists() and key_file.exists() and ip_file.exists()
-            and ip_file.read_text() == wanted
-            and time.time() - cert_file.stat().st_mtime < 300 * 86400):
-        return cert_file, key_file
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Tiltkey on " + socket.gethostname()[:40])])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    alt = [x509.IPAddress(ipaddress.ip_address(i)) for i in ips + ["127.0.0.1"]]
-    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
-            .public_key(key.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now - datetime.timedelta(days=1))
-            .not_valid_after(now + datetime.timedelta(days=365))
-            .add_extension(x509.SubjectAlternativeName(alt), False)
-            .add_extension(x509.BasicConstraints(ca=True, path_length=0), True)
-            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
-            .sign(key, hashes.SHA256()))
-    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                  serialization.NoEncryption()))
-    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    ip_file.write_text(wanted)
-    return cert_file, key_file
-
-
-async def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--port", type=int, default=8765)
-    p.add_argument("--pin", help="use a fixed PIN (6 or more characters)")
-    p.add_argument("--dry-run", action="store_true", help="print input instead of sending it")
-    args = p.parse_args()
-    if args.pin and len(args.pin) < 6:
-        p.error("the PIN needs at least 6 characters")
-    pin = args.pin or f"{secrets.randbelow(10**6):06d}"
-    pc = Computer(args.dry_run)
-    ips = addresses()
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(*certificate(ips))
-    server = await asyncio.start_server(Server(pc, pin).client, "0.0.0.0", args.port, ssl=context)
-    print("\nTiltkey is running. Open one of these on your phone:\n")
-    for ip in ips or ["127.0.0.1"]:
-        url = f"https://{ip}:{args.port}/#{pin}"
-        print("  " + url)
+def relay_address(given=None):
+    """The RELAY line in config.js, which every Tiltkey app shares."""
+    if not given:
         try:
-            import qrcode
-            q = qrcode.QRCode(border=2)
-            q.add_data(url)
-            q.print_ascii(invert=True)
-        except ImportError:
-            pass
-    print(f"\nPIN: {pin}")
-    print("Gamepad:", "virtual Xbox controller" if pc.vg else "keyboard keys (no virtual pad driver)")
-    print("Press Ctrl+C to stop.\n", flush=True)
-    async with server:
-        await server.serve_forever()
+            found = re.search(r"^const RELAY = '(.*)';", (ASSETS / "config.js").read_text(), re.M)
+            given = found[1] if found else ""
+        except OSError:
+            given = ""
+    return re.sub("^http", "ws", given.rstrip("/"))
+
+
+def console(args, pc, relay):
+    async def approve(number):
+        print(f"\nA device wants to control this computer.\nCheck that it shows the number {number}.", flush=True)
+        if args.yes:
+            return True
+        answer = await asyncio.get_running_loop().run_in_executor(None, input, "Allow? [y/N] ")
+        return answer.strip().lower() == "y"
+
+    code = args.code or internet.new_code()
+    print(f"\nTiltkey is running.\nPairing code: {code}\nPress Ctrl+C to stop.\n", flush=True)
+    try:
+        asyncio.run(internet.host(Server(pc), relay, code, approve, lambda text: print(text, flush=True)))
+    except KeyboardInterrupt:
+        pass
+
+
+def window(args, pc, relay):
+    """The desktop window used by the packaged apps."""
+    import concurrent.futures
+    import queue
+    import threading
+    import tkinter as tk
+    from tkinter import messagebox
+    events = queue.Queue()
+    server = Server(pc)
+    code = internet.new_code()
+
+    async def approve(number):
+        answer = concurrent.futures.Future()
+        events.put(("ask", number, answer))
+        return await asyncio.wrap_future(answer)
+
+    threading.Thread(daemon=True, target=lambda: asyncio.run(internet.host(
+        server, relay, code, approve, lambda text: events.put(("status", text))))).start()
+
+    root = tk.Tk()
+    root.title("Tiltkey")
+    root.configure(bg="#4b3a8f", padx=36, pady=24)
+
+    def label(text, size=12, bold=False):
+        item = tk.Label(root, text=text, bg="#4b3a8f", fg="white",
+                        font=("Helvetica", size, "bold" if bold else "normal"), wraplength=380)
+        item.pack(pady=4)
+        return item
+
+    label("Your pairing code")
+    label(" ".join(code), 36, True)
+    label("Type it into Tiltkey on your phone.")
+    status = label("Starting…", 10)
+
+    def poll():
+        while not events.empty():
+            event = events.get()
+            if event[0] == "status":
+                status.config(text=event[1])
+            else:
+                root.lift()
+                event[2].set_result(messagebox.askyesno(
+                    "Tiltkey", f"A device wants to control this computer.\n\nAllow it only if it shows {event[1]}."))
+        root.after(200, poll)
+
+    poll()
+    root.mainloop()
+
+
+def main():
+    global internet
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--dry-run", action="store_true", help="print input instead of sending it")
+    p.add_argument("--window", action="store_true", help="show a window instead of using the terminal")
+    p.add_argument("--relay", help=argparse.SUPPRESS)
+    p.add_argument("--code", help=argparse.SUPPRESS)
+    p.add_argument("--yes", action="store_true", help=argparse.SUPPRESS)
+    args = p.parse_args()
+    if (args.yes or args.code) and not args.dry_run:
+        p.error("test options only work with --dry-run")
+    import internet
+    relay = relay_address(args.relay)
+    if not relay:
+        sys.exit("This build has no pairing server. Set RELAY in config.js.")
+    pc = Computer(args.dry_run)
+    if args.window or getattr(sys, "frozen", False):
+        window(args, pc, relay)
+    else:
+        console(args, pc, relay)
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
+    main()

@@ -1,0 +1,3 @@
+<resources>
+    <string name="receiver_description">Lets a device that has your Tiltkey code move a pointer, tap, scroll and type on this phone. It only acts while you are sharing.</string>
+</resources>

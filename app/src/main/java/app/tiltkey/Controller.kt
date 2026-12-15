@@ -153,7 +153,8 @@ class Controller(private val handler: Handler, private val send: (Int, ByteArray
     private fun gamepad() {
         // Button positions follow the order Android and Linux expect.
         val bits = mapOf("A" to 0, "B" to 1, "X" to 3, "Y" to 4, "LB" to 6, "RB" to 7,
-            "LT" to 8, "RT" to 9, "BACK" to 10, "START" to 11)
+            "LT" to 8, "RT" to 9, "BACK" to 10, "START" to 11,
+            "HOME" to 12, "L3" to 13, "R3" to 14)
         var b = 0
         for (name in padButtons) bits[name]?.let { b = b or (1 shl it) }
         val dx = (if ("RIGHT" in padButtons) 1 else 0) - (if ("LEFT" in padButtons) 1 else 0)

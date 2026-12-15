@@ -10,6 +10,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.bluetooth.*
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -34,7 +35,6 @@ class MainActivity : Activity() {
     private var status = Pair("starting", "")
     private var registered = false
     private var asked = false
-
     private val stalled = Runnable { show(if (host == null) "stalled" else "connected") }
     private val timedOut = Runnable { if (host == null) show("failed") }
 
@@ -51,6 +51,8 @@ class MainActivity : Activity() {
         }
     }
 
+    private val tv by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
+
     private val controller by lazy {
         Controller(handler) { id, data -> host?.let { hid?.sendReport(it, id, data) } }
     }
@@ -63,7 +65,7 @@ class MainActivity : Activity() {
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
-        // Served as https so that motion sensors are available. Nothing leaves the phone.
+        // Served as https so that motion sensors are available. The page itself is local.
         val assets = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
         web.webViewClient = object : WebViewClient() {
@@ -78,7 +80,7 @@ class MainActivity : Activity() {
         })
         web.loadUrl("https://appassets.androidplatform.net/assets/controller.html")
 
-        if (!allowed()) askPermission()
+        if (!tv && !allowed()) askPermission()
     }
 
     private fun askPermission() {
@@ -98,6 +100,7 @@ class MainActivity : Activity() {
     }
 
     private fun start() {
+        if (tv) return        // a TV is only controlled, so it needs no Bluetooth
         val bt = adapter ?: return show("unsupported")
         if (!allowed()) return show("permission")
         if (!bt.isEnabled) return show("off")
@@ -181,6 +184,33 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun ready() = show(status.first, status.second)
 
+        /** Drops Bluetooth before connecting by pairing code. */
+        @JavascriptInterface fun disconnect() = runOnUiThread {
+            handler.post { controller.release() }
+            host?.let { if (allowed()) hid?.disconnect(it) }
+        }
+
+        @JavascriptInterface fun receiverReady() = Receiver.instance != null
+
+        @JavascriptInterface fun openAccessibility() = runOnUiThread {
+            // Some TVs have no accessibility screen to open directly.
+            runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                .onFailure { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        }
+
+        @JavascriptInterface fun receiverShow(on: Boolean) = runOnUiThread { Receiver.instance?.show(on) }
+
+        @JavascriptInterface fun inject(json: String) = runOnUiThread {
+            runCatching { Receiver.instance?.handle(JSONObject(json)) }
+        }
+
+        @JavascriptInterface fun isTV() = tv
+
+        @JavascriptInterface fun landscape(on: Boolean) = runOnUiThread {
+            requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+
         @JavascriptInterface fun devices(): String {
             val list = JSONArray()
             if (allowed()) adapter?.bondedDevices?.forEach {
@@ -228,6 +258,12 @@ class MainActivity : Activity() {
     override fun onPause() {
         handler.post { controller.release() }
         super.onPause()
+    }
+
+    // Leaving with Back must not end sharing.
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        moveTaskToBack(true)
     }
 
     override fun onDestroy() {

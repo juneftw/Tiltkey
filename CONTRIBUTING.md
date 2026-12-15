@@ -1,10 +1,13 @@
 # Contributing
 
-Open an issue before large changes. For bugs, include your phone model, Android
-version, the device you controlled and the steps to reproduce.
+Open an issue before large changes. For bugs, include your device models, operating system
+versions and the steps to reproduce.
 
-- `app/src/main/java`: Bluetooth (HID) code.
-- `app/src/main/assets/controller.html`: the whole interface, shared by the app and server.
-- `computer/server.py`: the optional Wi-Fi and USB server. Try it with `--dry-run`.
+- `app/src/main/assets`: the interface and pairing for phones.
+- `app/src/main/java`: Android Bluetooth and accessibility code.
+- `computer`: the desktop app. Try it with `python computer/server.py --dry-run`.
+- `relay`: the pairing server for Cloudflare Workers. `wrangler.toml` deploys it.
 
-Run `gradle testDebugUnitTest assembleDebug` before a pull request.
+For local work, run `node relay/local.mjs`, then pass `--relay http://localhost:8080` to the
+desktop app. Before a pull request run `python -m unittest discover computer` and
+`gradle testMobileDebugUnitTest assembleMobileDebug assembleTvDebug`.

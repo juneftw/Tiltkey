@@ -40,7 +40,7 @@ object Hid {
     private val named = mapOf(
         "enter" to 0x28, "esc" to 0x29, "backspace" to 0x2A, "tab" to 0x2B, "space" to 0x2C,
         "home" to 0x4A, "pgup" to 0x4B, "delete" to 0x4C, "end" to 0x4D, "pgdn" to 0x4E,
-        "right" to 0x4F, "left" to 0x50, "down" to 0x51, "up" to 0x52)
+        "caps" to 0x39, "prtsc" to 0x46, "insert" to 0x49, "right" to 0x4F, "left" to 0x50, "down" to 0x51, "up" to 0x52)
 
     // US keyboard layout: plain and shifted characters for usages 0x2D to 0x38.
     private const val PLAIN = "-=[]\\#;'`,./"
